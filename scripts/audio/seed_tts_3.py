@@ -1,4 +1,4 @@
-"""Volcengine Seed TTS 3.0 HTTP adapter for the approved Xiaohe voice."""
+"""Volcengine Seed TTS 3.0 HTTP adapter for preset narration voices."""
 import base64
 import json
 import math
@@ -9,10 +9,26 @@ from uuid import uuid4
 
 MODEL = 'doubao-seed-tts-3.0'
 LEGACY_XIAOHE = 'zh_female_xiaohe_uranus_bigtts'
-XIAOHE = 'multi_female_xiaohe_taiwan_v3_uranus_bigtts'
+VOICE_IDS = {
+    'dayi': 'multi_male_dayi_v3_uranus_bigtts',
+    'xiaohe': 'multi_female_xiaohe_taiwan_v3_uranus_bigtts',
+    'yichen': 'multi_male_ruyayichen_v3_uranus_bigtts',
+}
 
 
-def synthesize(text, target, *, api_key, speed, sample_rate, directive=None):
+class TTSSelectionError(ValueError):
+    pass
+
+
+def voice_id_for(voice, tts_version, legacy_voice_id):
+    if tts_version == '2.0':
+        return legacy_voice_id
+    if tts_version == '3.0' and voice in VOICE_IDS:
+        return VOICE_IDS[voice]
+    raise TTSSelectionError(f'音色 {voice} 不支持 TTS {tts_version}。')
+
+
+def synthesize(text, target, *, voice_id, api_key, speed, sample_rate, directive=None):
     if len(text) > 10000:
         raise ValueError('TTS 3.0 accepts up to 10000 characters per full-text request.')
     for program in ('ffmpeg', 'ffprobe'):
@@ -33,12 +49,12 @@ def synthesize(text, target, *, api_key, speed, sample_rate, directive=None):
         body['instructions'] = [directive]
     request_id = str(uuid4())
     receipt = target.with_suffix('.mp3.json')
-    provider = {'request_id': request_id, 'model': MODEL, 'voice_id': XIAOHE}
+    provider = {'request_id': request_id, 'model': MODEL, 'voice_id': voice_id}
     # Reserve the version before submitting. An interrupted request must block a replay.
     with receipt.open('x', encoding='utf-8') as handle:
         json.dump({**provider, 'status': 'submission_pending'}, handle)
     request = Request(
-        f'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{XIAOHE}/streaming',
+        f'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming',
         data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
         headers={'X-Api-Key': api_key, 'Content-Type': 'application/json', 'X-Request-Id': request_id},
     )

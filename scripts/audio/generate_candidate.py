@@ -12,7 +12,7 @@ SKILL=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL/'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import find_workspace
-from seed_tts_3 import LEGACY_XIAOHE, MODEL as SEED_TTS_3, XIAOHE, synthesize
+from seed_tts_3 import LEGACY_XIAOHE, MODEL as SEED_TTS_3, TTSSelectionError, VOICE_IDS, synthesize, voice_id_for
 
 def workspace_for(project):
     project=Path(project).resolve()
@@ -59,10 +59,8 @@ def check_private_voice(values):
         raise ValueError('Private voice is not an approved voice (dayi/xiaohe).')
 
 
-def other_voice_receipt(project, text_hash, voice_id):
-    matching_ids = {None, voice_id}
-    if voice_id == XIAOHE:
-        matching_ids.add(LEGACY_XIAOHE)
+def other_voice_receipt(project, text_hash, voice_id, alternate_voice_id=None):
+    matching_ids = {None, voice_id, alternate_voice_id}
     """同一全文已用另一个音色合成过则返回其回执路径；换声要用户明确指令，不静默再付费。"""
     for f in sorted((project/'assets/audio').glob('narration-volcengine-*-full-*.mp3.json')):
         try: m=json.loads(f.read_text(encoding='utf-8'))
@@ -176,7 +174,7 @@ def ensure_wav(path):
         raise ValueError('Invalid alignment WAV format.')
     return {'path':str(wav),'sha256':sha_bytes(wav.read_bytes()),'duration_seconds':duration,'sample_rate':44100,'channels':1}
 
-def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=False,provider='auto',speech_rate=None,join_lines=False,directive=None,no_directive=False):
+def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=False,provider='auto',speech_rate=None,join_lines=False,directive=None,no_directive=False,tts_version='2.0'):
     project=Path(project).resolve()
     workspace=workspace_for(project)
     voice=select_voice(project,voice)
@@ -200,6 +198,8 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
     if voice=='yichen' and provider!='volcengine':
         raise ValueError('机构宣传片的儒雅逸辰只使用火山通道，请配置火山或指定 --provider volcengine。')
     if provider=='edge':
+        if tts_version != '2.0':
+            raise TTSSelectionError('TTS 3.0 需要火山通道，请检查火山凭证或指定 --provider volcengine。')
         return run_edge(project,workspace,text,text_hash,version,preflight,voice,confirm_voice_change)
     profile=json.loads((SKILL/'upstream/openmontage-audio/voice-profile.json').read_text(encoding='utf-8'))
     rate,rate_source=speech_rate_for(voice,profile,speech_rate)
@@ -210,9 +210,12 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
     elif voice in VOICE_DIRECTIVES: directive,directive_source=VOICE_DIRECTIVES[voice],'voice_recipe'
     else: directive,directive_source=None,'none'
     profile=dict(profile); profile['speech_rate']=rate
-    if voice == 'xiaohe':
-        voice_id = XIAOHE
+    legacy_voice_id = voice_id
+    voice_id = voice_id_for(voice, tts_version, legacy_voice_id)
+    if tts_version == '3.0':
         profile['resource_id'] = SEED_TTS_3
+        if voice == 'yichen' and not directive and not no_directive:
+            directive, directive_source = INSTITUTIONAL['directive'], 'voice_recipe'
     target=project/'assets/audio'/f'narration-volcengine-{voice}-full-{version}.mp3'
     summary={'provider':'volcengine','voice':voice,'text_sha256':text_hash,'text_characters':len(text),
              'utf16_units':utf16_length(text),'full_body':True,'single_submission':True,
@@ -233,11 +236,10 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
         recorded=metadata.get('input_text_sha256') or metadata.get('text_sha256')
         if recorded!=text_hash or metadata.get('audio_sha256')!=sha_bytes(target.read_bytes()):
             raise ValueError('Existing candidate hash mismatch; no automatic resubmission.')
-        recorded_voice = metadata.get('voice_id')
-        same_voice = recorded_voice == voice_id or (voice_id == XIAOHE and recorded_voice == LEGACY_XIAOHE)
-        if not same_voice or metadata.get('speech_rate') != profile['speech_rate']:
+        if metadata.get('resource_id') != profile['resource_id']:
+            raise TTSSelectionError('这个 --version 已有其他 TTS 模型的音频。请用新的 --version 生成。')
+        if metadata.get('voice_id') != voice_id or metadata.get('speech_rate') != profile['speech_rate']:
             raise ValueError('Existing Volcengine parameters differ.')
-        summary.update(voice_id=recorded_voice, resource_id=metadata.get('resource_id'))
         duration,_=verify_audio(target)
         master=ensure_wav(target)
         metadata['wav_master']=master
@@ -245,14 +247,15 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
         summary.update({'reused':True,'duration_seconds':duration,'wav_master':master['path']})
         print(json.dumps(summary,ensure_ascii=False)); return summary
     if target.with_suffix('.mp3.json').exists(): raise ValueError('Existing failure/receipt prevents duplicate submission; use explicit new version only when authorized.')
-    if other_voice_receipt(project,text_hash,voice_id) and not confirm_voice_change:
+    other_model_voice = legacy_voice_id if tts_version == '3.0' else VOICE_IDS.get(voice)
+    if other_voice_receipt(project,text_hash,voice_id,other_model_voice) and not confirm_voice_change:
         raise ValueError('Same narration already synthesized with another voice; changing voice needs explicit user approval (--confirm-voice-change).')
     target.parent.mkdir(parents=True,exist_ok=True)
     values=load_private(workspace)
     check_private_voice(values)
-    if voice_id == XIAOHE:
+    if tts_version == '3.0':
         provider_receipt = synthesize(
-            tts_text, target, api_key=values['DOUBAO_SPEECH_API_KEY'],
+            tts_text, target, voice_id=voice_id, api_key=values['DOUBAO_SPEECH_API_KEY'],
             speed=speed_multiplier(rate), sample_rate=profile['sample_rate'], directive=directive,
         )
         task_id = provider_receipt.get('session_id')
@@ -290,7 +293,7 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
         'text_transform':text_transform,'tts_text_sha256':tts_hash,
         'request_count':1,'full_body':True,'synthesis_segmentation':False,
         'task_id':task_id,'source':'Why-HandDrawn-Video/upstream/SOURCES.json',
-        'voice_validation':'official_tts_3_catalog' if voice_id == XIAOHE else 'user_confirmed_source_profile',
+        'voice_validation':'official_tts_3_catalog' if tts_version == '3.0' else 'user_confirmed_source_profile',
         'provider_query':provider_receipt,'independent_asr_verified':False,
         'human_review':'pending'}
     duration,streams=verify_audio(target)
@@ -306,6 +309,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--project',required=True)
     parser.add_argument('--version',default='v01')
+    parser.add_argument('--tts-version', choices=('2.0', '3.0'), default='2.0', help='豆包配音模型，默认 2.0；与成品版本 --version 独立')
     parser.add_argument('--provider',default='auto',choices=('auto','volcengine','edge'),help='auto=配了火山密钥用火山、没配用免费微软语音；也可在工作区 .hdv-workspace.json 写 tts_provider 固定')
     parser.add_argument('--voice',default=None,choices=sorted(VOICES),help='dayi=大壹（男讲述者，默认）；xiaohe=小何（女讲述者，含女学生、妈妈）；性别不明的学生第一人称稿用 xiaohe。')
     parser.add_argument('--confirm-voice-change',action='store_true',help='同一全文已用另一音色合成过，用户明确同意换声再合成时才加')
@@ -317,11 +321,14 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         run(args.project,args.version,args.preflight,args.voice,args.confirm_voice_change,args.provider,
-            args.speech_rate,args.join_lines,args.context_texts,args.no_directive)
+            args.speech_rate,args.join_lines,args.context_texts,args.no_directive,args.tts_version)
         if not args.preflight:
             print('下一步（顺序不能省）：')
             print('  1) 跑 check_voice.py（含 ASR），把试听消息发给用户后结束本轮回复，等用户试听。')
             print('  2) 用户明确说通过后才运行 lock_voice.py。没锁定前不写表演表、不生图。')
+    except TTSSelectionError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1)
     except Exception as exc:
         # Credential-bearing transport errors are never echoed.
         print(json.dumps({'success':False,'error_type':type(exc).__name__,'resubmit_allowed':False}))
