@@ -143,7 +143,8 @@ class PortabilityTests(unittest.TestCase):
                 'DOUBAO_SPEECH_VOICE_TYPE="zh_male_dayi_uranus_bigtts"\n', encoding='utf-8')
             self.assertEqual(module.run(p, preflight=True, provider='volcengine')['voice_id'], 'zh_male_dayi_uranus_bigtts')
             result = module.run(p, preflight=True, voice='xiaohe', provider='volcengine')
-            self.assertEqual(result['voice_id'], 'zh_female_xiaohe_uranus_bigtts')
+            self.assertEqual(result['voice_id'], 'multi_female_xiaohe_taiwan_v3_uranus_bigtts')
+            self.assertEqual(result['resource_id'], 'doubao-seed-tts-3.0')
             self.assertTrue(result['output'].endswith('narration-volcengine-xiaohe-full-v01.mp3'))
             with self.assertRaises(ValueError):     # 温柔妈妈 2.0 已于 2026-10-29 停用
                 module.run(p, preflight=True, voice='wenroumama', provider='volcengine')

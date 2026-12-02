@@ -12,6 +12,7 @@ SKILL=Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL/'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import find_workspace
+from seed_tts_3 import LEGACY_XIAOHE, MODEL as SEED_TTS_3, XIAOHE, synthesize
 
 def workspace_for(project):
     project=Path(project).resolve()
@@ -22,8 +23,8 @@ def workspace_for(project):
         raise ValueError('Project must be inside the selected workspace projects directory.')
     return workspace
 
-VOICES = {'dayi': 'zh_male_dayi_uranus_bigtts', 'xiaohe': 'zh_female_xiaohe_uranus_bigtts'}
-# 音色槽位（2026-10-29 起只批准两个）：dayi=大壹（男讲述者，默认）；xiaohe=小何 2.0（女讲述者）。
+VOICES = {'dayi': 'zh_male_dayi_uranus_bigtts', 'xiaohe': LEGACY_XIAOHE}
+# 音色槽位（2026-10-29 起只批准两个）：dayi=大壹（男讲述者，默认）；xiaohe=小何（女讲述者）。
 # 温柔妈妈 2.0 与鸡汤女 2.0 均已停用（用户判定不满意）。
 # 默认语速（火山 audio_params.speech_rate，[-50,100]，100=2.0 倍速、0=1.0 倍速）：大壹、小何 2.0 均为 10（≈1.1 倍）。
 # 命令行 --speech-rate 只在用户明确要求时覆盖，且必须写进回执。
@@ -59,11 +60,14 @@ def check_private_voice(values):
 
 
 def other_voice_receipt(project, text_hash, voice_id):
+    matching_ids = {None, voice_id}
+    if voice_id == XIAOHE:
+        matching_ids.add(LEGACY_XIAOHE)
     """同一全文已用另一个音色合成过则返回其回执路径；换声要用户明确指令，不静默再付费。"""
     for f in sorted((project/'assets/audio').glob('narration-volcengine-*-full-*.mp3.json')):
         try: m=json.loads(f.read_text(encoding='utf-8'))
         except (OSError, ValueError): continue
-        if (m.get('input_text_sha256') or m.get('text_sha256'))==text_hash and m.get('voice_id') not in (None, voice_id): return f
+        if (m.get('input_text_sha256') or m.get('text_sha256'))==text_hash and m.get('voice_id') not in matching_ids: return f
     return None
 
 
@@ -206,6 +210,9 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
     elif voice in VOICE_DIRECTIVES: directive,directive_source=VOICE_DIRECTIVES[voice],'voice_recipe'
     else: directive,directive_source=None,'none'
     profile=dict(profile); profile['speech_rate']=rate
+    if voice == 'xiaohe':
+        voice_id = XIAOHE
+        profile['resource_id'] = SEED_TTS_3
     target=project/'assets/audio'/f'narration-volcengine-{voice}-full-{version}.mp3'
     summary={'provider':'volcengine','voice':voice,'text_sha256':text_hash,'text_characters':len(text),
              'utf16_units':utf16_length(text),'full_body':True,'single_submission':True,
@@ -213,6 +220,7 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
              'text_transform':text_transform,'tts_text_sha256':tts_hash,
              'voice_directive':directive,'voice_directive_source':directive_source,
              'output':str(target),'segmentation_allowed':False,
+             'voice_id':voice_id,'resource_id':profile['resource_id'],
              'institutional_directive':INSTITUTIONAL['directive'] if voice=='yichen' else None}
     if preflight:
         values=load_private(workspace)
@@ -225,8 +233,11 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
         recorded=metadata.get('input_text_sha256') or metadata.get('text_sha256')
         if recorded!=text_hash or metadata.get('audio_sha256')!=sha_bytes(target.read_bytes()):
             raise ValueError('Existing candidate hash mismatch; no automatic resubmission.')
-        if metadata.get('voice_id')!=voice_id or metadata.get('speech_rate')!=profile['speech_rate']:
+        recorded_voice = metadata.get('voice_id')
+        same_voice = recorded_voice == voice_id or (voice_id == XIAOHE and recorded_voice == LEGACY_XIAOHE)
+        if not same_voice or metadata.get('speech_rate') != profile['speech_rate']:
             raise ValueError('Existing Volcengine parameters differ.')
+        summary.update(voice_id=recorded_voice, resource_id=metadata.get('resource_id'))
         duration,_=verify_audio(target)
         master=ensure_wav(target)
         metadata['wav_master']=master
@@ -239,29 +250,37 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
     target.parent.mkdir(parents=True,exist_ok=True)
     values=load_private(workspace)
     check_private_voice(values)
-    sys.path.insert(0,str(SKILL/'upstream/openmontage-audio'))
-    sys.path.insert(0,str(Path(__file__).resolve().parent))
-    from directives import DoubaoTTSWithDirectives
-    print('Submitting one full-body Volcengine task.',flush=True)
-    tts_class=broadcast_tts_class() if voice=='yichen' else DoubaoTTSWithDirectives
-    result=tts_class().execute({'text':tts_text,'voice_id':voice_id,
-        'resource_id':profile['resource_id'],'speech_rate':profile['speech_rate'],
-        'format':'mp3','sample_rate':profile['sample_rate'],'enable_timestamp':True,
-        'context_texts':directive,
-        'voice_validation':profile['voice_validation'],'output_path':str(target),
-        'timeout_seconds':300,'poll_interval_seconds':2.0,'user_id':'huashu-art-motion'})
-    receipt=target.with_suffix('.mp3.json')
-    if receipt.exists():
-        raw=json.loads(receipt.read_text(encoding='utf-8'))
-        raw=scrub(raw,[values['DOUBAO_SPEECH_API_KEY']])
-        receipt.write_text(json.dumps(raw,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-    if not result.success:
-        # Do not print arbitrary upstream exception text or auth context.
-        safe=scrub({'stage':result.data.get('error_context',{}).get('stage','unknown'),
-                    'error':result.error},[values['DOUBAO_SPEECH_API_KEY']])
-        print(json.dumps(safe,ensure_ascii=False))
-        raise RuntimeError('Volcengine task failed; preserve receipt and do not resubmit automatically.')
-    provider_receipt=json.loads(receipt.read_text(encoding='utf-8'))
+    if voice_id == XIAOHE:
+        provider_receipt = synthesize(
+            tts_text, target, api_key=values['DOUBAO_SPEECH_API_KEY'],
+            speed=speed_multiplier(rate), sample_rate=profile['sample_rate'], directive=directive,
+        )
+        task_id = provider_receipt.get('session_id')
+    else:
+        sys.path.insert(0,str(SKILL/'upstream/openmontage-audio'))
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from directives import DoubaoTTSWithDirectives
+        print('Submitting one full-body Volcengine task.',flush=True)
+        tts_class=broadcast_tts_class() if voice=='yichen' else DoubaoTTSWithDirectives
+        result=tts_class().execute({'text':tts_text,'voice_id':voice_id,
+            'resource_id':profile['resource_id'],'speech_rate':profile['speech_rate'],
+            'format':'mp3','sample_rate':profile['sample_rate'],'enable_timestamp':True,
+            'context_texts':directive,
+            'voice_validation':profile['voice_validation'],'output_path':str(target),
+            'timeout_seconds':300,'poll_interval_seconds':2.0,'user_id':'huashu-art-motion'})
+        receipt=target.with_suffix('.mp3.json')
+        if receipt.exists():
+            raw=json.loads(receipt.read_text(encoding='utf-8'))
+            raw=scrub(raw,[values['DOUBAO_SPEECH_API_KEY']])
+            receipt.write_text(json.dumps(raw,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+        if not result.success:
+            # Do not print arbitrary upstream exception text or auth context.
+            safe=scrub({'stage':result.data.get('error_context',{}).get('stage','unknown'),
+                        'error':result.error},[values['DOUBAO_SPEECH_API_KEY']])
+            print(json.dumps(safe,ensure_ascii=False))
+            raise RuntimeError('Volcengine task failed; preserve receipt and do not resubmit automatically.')
+        provider_receipt=json.loads(receipt.read_text(encoding='utf-8'))
+        task_id = result.data.get('task_id')
     metadata={'provider':'volcengine_doubao','input_text_sha256':text_hash,
         'voice_id':voice_id,'resource_id':profile['resource_id'],
         'institutional_directive':INSTITUTIONAL['directive'] if voice=='yichen' else None,
@@ -270,8 +289,8 @@ def run(project,version='v01',preflight=False,voice=None,confirm_voice_change=Fa
         'voice_directive':directive,'voice_directive_source':directive_source,
         'text_transform':text_transform,'tts_text_sha256':tts_hash,
         'request_count':1,'full_body':True,'synthesis_segmentation':False,
-        'task_id':result.data.get('task_id'),'source':'Why-HandDrawn-Video/upstream/SOURCES.json',
-        'voice_validation':'user_confirmed_source_profile',
+        'task_id':task_id,'source':'Why-HandDrawn-Video/upstream/SOURCES.json',
+        'voice_validation':'official_tts_3_catalog' if voice_id == XIAOHE else 'user_confirmed_source_profile',
         'provider_query':provider_receipt,'independent_asr_verified':False,
         'human_review':'pending'}
     duration,streams=verify_audio(target)
@@ -288,7 +307,7 @@ if __name__=='__main__':
     parser.add_argument('--project',required=True)
     parser.add_argument('--version',default='v01')
     parser.add_argument('--provider',default='auto',choices=('auto','volcengine','edge'),help='auto=配了火山密钥用火山、没配用免费微软语音；也可在工作区 .hdv-workspace.json 写 tts_provider 固定')
-    parser.add_argument('--voice',default=None,choices=sorted(VOICES),help='dayi=大壹（男讲述者，默认）；xiaohe=小何 2.0（女讲述者，含女学生、妈妈）；性别不明的学生第一人称稿用 xiaohe。')
+    parser.add_argument('--voice',default=None,choices=sorted(VOICES),help='dayi=大壹（男讲述者，默认）；xiaohe=小何（女讲述者，含女学生、妈妈）；性别不明的学生第一人称稿用 xiaohe。')
     parser.add_argument('--confirm-voice-change',action='store_true',help='同一全文已用另一音色合成过，用户明确同意换声再合成时才加')
     parser.add_argument('--speech-rate',type=int,default=None,help='火山 audio_params.speech_rate，[-50,100]，100=2.0 倍速。不填则按音色默认：大壹/小何 10。只在用户明确要求改语速时使用，值会写进回执')
     parser.add_argument('--context-texts',default=None,help='覆盖音色默认语音指令（additions.context_texts）。当前音色默认不带指令；改前先跑 audition_variants.py 横评')
