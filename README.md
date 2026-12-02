@@ -47,7 +47,7 @@ python scripts/env_check.py --install
 |---|---|
 | **Codex / WorkBuddy** | 直接用内置生图工具，不用配置 |
 | **Gemini Antigravity** | 默认用 Antigravity 内置的 **`image-generator` 子代理**生图，不用配 Codex CLI。工作流先导出提示词与参考图清单，再交子代理逐张生成；子代理不可用时停下报告，不改走别的服务 |
-| **Claude Code**（首选） | 装 **Codex CLI** 并登录（需要 ChatGPT 付费会员账号）：`npm i -g @openai/codex`，然后运行 `codex` 按提示登录。工作流会调用它生图，且**只用 Codex 默认模型**，默认模型不是低消耗型号时会先问你，避免额度被烧光 |
+| **Claude Code**（首选） | 装 **Codex CLI** 并登录（需要 ChatGPT 付费会员账号）：`npm i -g @openai/codex`，然后运行 `codex` 按提示登录。工作流会调用它生图，**生图前先确认它的默认模型是 `gpt-6-luna`；不是就自动备份 `~/.codex/config.toml` 并把顶层 `model` 改回 `gpt-6-luna` 再生图**（避免额度被烧光；只想查不改用 `--no-fix-model`） |
 | **Claude Code（没有 ChatGPT 会员）** | 用**火山方舟 Seedream 生图 API**：见下 |
 
 **配置火山方舟生图（Seedream）：**

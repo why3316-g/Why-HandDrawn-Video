@@ -54,7 +54,9 @@ def variety_errors(data, plan, scenes, events, layout):
     for sc in scenes:
         i = sc['index']
         es = [e for e in events if e.get('index') == i]
-        texts = [e for e in es if e['kind'] == 'text' and not e.get('fade')]
+        # 排字同质化只统计内容文字（核心话术/方法批注）；常驻导航（layer=nav）与人物舞台不参与
+        # 排字位置度量——导航固定在顶部信息区，人物是情境依据，都不属于"内容排字"（KNOWLEDGE_EDITING §2/§9）。
+        texts = [e for e in es if e['kind'] == 'text' and not e.get('fade') and e.get('layer', 'content') != 'nav']
         heroes = [bounds(e, data) for e in es if e['kind'] == 'hero']
         for t in texts:
             tb = bounds(t, data)
@@ -135,7 +137,10 @@ def check(spec, plan):
         for n,e in selected:
             if n not in ownership: errors.append(f'板{i}事件{n}未归属语义单元')
             uid=ownership.get(n)
-            pen=e['kind'] in ('hero','line','text') and not (e['kind']=='text' and e.get('fade'))
+            # 内容焦点链：核心话术/方法批注的文字与线条（不含导航层与人物舞台层）。
+            # KNOWLEDGE_EDITING §3「一次一个主要注意力焦点，单笔绘制不能并行」只约束内容笔，
+            # 常驻导航（layer=nav）与人物（hero，情境依据）属背景信息层，不抢占内容焦点。
+            pen=(e['kind'] in ('line','text')) and e.get('layer','content')=='content' and not (e['kind']=='text' and e.get('fade'))
             if pen and uid!=last:
                 if uid in seen: errors.append(f'板{i}语义单元{uid}被打断后续写/续画')
                 seen.add(uid); last=uid

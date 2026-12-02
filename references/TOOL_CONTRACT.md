@@ -16,7 +16,13 @@
 空工作区由 new_project.py 先建同步规则再建项目，不要求携带原来的项目仓库。音乐先读本工作区覆盖库，否则使用随包库；公开分享版不含原三首歌，需要接收者登记自己的授权音乐。默认预检仅检查包与渲染依赖；正式制作另跑 `--production`，△ 不是全流程就绪。
 
 ## 能力分级
-- **Codex CLI 生图模型**：只用 `config.toml` 的默认模型，不传 `--model`、不改配置。默认是 `gpt-6-luna` 才直接生成；不是则先问用户，同意后 `gen_sprites.py --confirm-model <模型名>`。脚本已强制检查。
+- **Codex CLI 生图模型（2026-12-02 用户授权自动校正）**：调用 Codex CLI 生图前，脚本必须先读 `config.toml` 顶层 `model`，**只认 `gpt-6-luna`**。
+  - 已是 `gpt-6-luna`：直接生图。
+  - 不是（terra / sol / astra / pro 等）：**自动把顶层 `model` 改回 `gpt-6-luna` 再继续生图**。改前备份为 `config.toml.bak-<YYYYMMDD-HHMM>-before-luna`，只改顶层这一行，其余字段、注释、段、BOM、换行原样保留，改完读回校验。
+  - 校正动作必须写入 `qc/IMAGEGEN_LOG.md` 与 `qc/imagegen-run.json`（原模型、改后模型、备份文件名），并在当轮回复里告知用户一句。
+  - 仍然**不**传 `-m` / `--model` / profile，也不改 `model_reasoning_effort` 等其他字段。
+  - 闸门实现在 `scripts/codex_model.py`，`gen_sprites.py` 与 `make_cover.py` 已接入。校正失败（无写权限、格式异常、找不到文件）就停止生图并报告，不带未知模型生图。只想查不改时用 `gen_sprites.py --no-fix-model` 或 `codex_model.py --no-fix`。
+  - 背景：2026-10-16 用 pro 生图、2026-12-02 用 sol 生 23 张图，两次都在几十分钟内打满用量额度；12-02 那次只出了 17 张。
 - **Claude / WorkBuddy**：必须能从当前环境调用已安装的 Codex CLI；有 Python 等运行依赖后跑完整 SOP。不得切换到 Claude 或 WorkBuddy 自带的生图工具。
 - **Codex**：用 Codex 内置生图工具；先运行 `gen_sprites.py --emit-only` 生成提示词，再逐张通过内置工具生图并保存到提示词指定路径。不得为了生图改走 Codex CLI。
 - **Gemini Antigravity（2026-10-26 新增）**：生图默认用 Antigravity 内置的 **`image-generator` 子代理**（基于 Antigravity 自带的图像生成服务），不调用 Codex CLI，也不换用 Antigravity 之外的图像服务。做法与 Codex 内置路径一致：先 `gen_sprites.py --emit-only --emit-tool "Antigravity image-generator 子代理"` 导出提示词，再逐张把该镜头 `qc/imagegen-run.json` 的 `ref` 全部作为参考图交给子代理，图存到提示词指定路径。只把这个子代理当生图执行者：提示词、参考图、画风与验收一律按本 Skill，不让它改写角色、镜头或画风要求。宽高比按提示词里的 landscape 3:2 传入（子代理只接受宽高比，不接受像素尺寸），不传分辨率参数。

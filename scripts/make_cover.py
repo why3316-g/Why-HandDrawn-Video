@@ -131,6 +131,10 @@ def main():
         text = G.compose(shot, cast)
         ref = [P / f"assets/images/concept-{cfg['cast']}-v01.png"]
         (P / 'qc').mkdir(exist_ok=True)
+        try:
+            G.model_gate(P)
+        except G.ModelGateError as e:
+            raise SystemExit('停止：' + str(e))
         rec = G.run((P, f'cover-illus-{ver}', text, ref, illus_rel, 'codex'))
         G.write_log(P, [rec], 'codex')
     if not illus.exists():

@@ -7,6 +7,8 @@ description: 把标题和口播稿制作成白纸线稿、橙色强调、马克�
 
 只用本包完成现有固定手绘工作流；保持已批准的画风、剪辑和声音。标题正文逐字锁定，受众/平台/目标/口吻不清时先确认。运行软件由 `env_check.py --install` 自动补齐；配音密钥、生图渠道与账号按 README.md 配置。
 
+**生图模型闸门（强制）**：走 Codex CLI 生图时，脚本先确认它的默认模型是 `gpt-6-luna`；已经是就直接生图，不是（terra / sol / astra / pro 等）就自动把 `config.toml` 备份为 `config.toml.bak-<时间>-before-luna`、把顶层 `model` 改回 `gpt-6-luna` 再生图（2026-12-02 用户授权）。原模型、改后模型与备份文件名要写进 `qc/IMAGEGEN_LOG.md` 和 `qc/imagegen-run.json`；校正失败（无写权限、格式异常、找不到文件）停下不生图。始终不传 `--model`、不改其他配置项；只想查不改用 `gen_sprites.py --no-fix-model`。细则见 `references/TOOL_CONTRACT.md`。
+
 用户提供的稿件视为已确认的事实输入，不另审真实性、不索要证明。预检只报告制作环境与配置；“已验证/未验证”仅指制作质量与验收。保留原稿保真检查，不增编情节、效果或证据。
 
 ## 画幅与输入

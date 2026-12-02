@@ -9,7 +9,8 @@ landscape 模式还读 LANDSCAPE_SPEC.md；本页所有竖屏坐标按模式布�
 - [ ] 试听消息列出 `voice-check.md` 每项红/黄提示的秒数、原句和问题；ASR 可疑字词带时间段并说明待人耳核实，不以时间戳对齐替代实际读音核对
 
 ## 人物（每张图）
-- [ ] 实际生图工具（Claude/WorkBuddy 用 Codex CLI；Codex 用内置生图工具；Antigravity 用内置 image-generator 子代理）、工具/模型版本（可获得时）、提示词、调用方式、参考图、输出 SHA-256、对应原文已记录（qc/IMAGEGEN_LOG.md）
+- [ ] **调用 Codex CLI 生图前已确认默认模型是 `gpt-6-luna`**；原模型不是 luna 时，`config.toml` 已备份并把顶层 `model` 改回 `gpt-6-luna`，原模型/改后模型/备份文件名已写进 `qc/IMAGEGEN_LOG.md` 与 `qc/imagegen-run.json`（`scripts/codex_model.py` 闸门，校正失败必须停下不生图）
+- [ ] 实际生图工具（Claude/WorkBuddy 用 Codex CLI；Codex 用内置生图工具；Antigravity 用内置 image-generator 子代理）、工具/模型版本（可获得时，Codex CLI 须登记实际模型名）、提示词、调用方式、参考图、输出 SHA-256、对应原文已记录（qc/IMAGEGEN_LOG.md）
 - [ ] 同一人（脸/发型/衣服）、年龄体态对、五官正常；**手逐只数：每人两只手、一左一右、无多出的手或手臂，放大看过并写进 shots.json 的 hands_check**；脚正常；母亲为漂亮、成熟有气质、修长匀称且打理得体的中年女性
 - [ ] 学生第一人称稿：图里主角性别与配音一致（男声=男学生，女声=女学生）
 - [ ] 表情和动作读得出该句口播情绪；纯白底、无文字

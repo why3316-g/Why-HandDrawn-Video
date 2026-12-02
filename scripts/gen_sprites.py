@@ -8,6 +8,7 @@ try: sys.stdout.reconfigure(encoding='utf-8')
 except Exception: pass
 from concurrent.futures import ThreadPoolExecutor
 from wardrobe import cast_keys_for_shot, resolve_wardrobe_references, wardrobe_prompt_instructions, wardrobe_role
+from codex_model import EXPECTED_MODEL, ModelGateError, ensure_default_model, report as model_report
 
 STYLE = ("Use case: illustration-story. The reference image defines the selected C clean ligne-claire ink drawing style. Clear elegant black contours with controlled line weights, "
          "accurate small expressive eyes, eyebrows and mouth, natural anatomy and hands (every person has exactly two arms and exactly two hands, one clearly a left hand and one clearly a right hand, five fingers each, no duplicated or extra limbs; avoid crossed arms or a hand resting on the person's own arm), sparse carefully chosen clothing folds, white clothing interiors and very subtle flat skin tint. "
@@ -221,9 +222,16 @@ def write_log(P, recs, tool, emit_tool=''):
         return
     ver = (subprocess.run([shutil.which('codex.cmd') or 'codex', '--version'], capture_output=True, text=True).stdout.strip() if tool == 'codex'
            else 'volcano-ark ' + (os.environ.get('ARK_IMAGE_MODEL') or 'doubao-seedream-4-5-251128') if tool == 'volcano' else (emit_tool or 'emit-only'))
+    model = ((MODEL_INFO or {}).get('after') or '') if tool == 'codex' else ''
+    label = f'{ver} / {model}' if model else ver
     runf = P / 'qc/imagegen-run.json'
     runs = json.loads(runf.read_text(encoding='utf-8')).get('runs', []) if runf.exists() else []
-    runs.append({'time': time.strftime('%Y-%m-%d %H:%M'), 'tool': ver, 'codex': ver, 'records': recs})
+    entry = {'time': time.strftime('%Y-%m-%d %H:%M'), 'tool': label, 'codex': ver, 'records': recs}
+    if model:
+        entry.update({'model': model, 'model_before': (MODEL_INFO or {}).get('before'),
+                      'model_action': (MODEL_INFO or {}).get('action'),
+                      'model_backup': (MODEL_INFO or {}).get('backup')})
+    runs.append(entry)
     runf.write_text(json.dumps({'runs': runs}, ensure_ascii=False, indent=1), encoding='utf-8')
     rows = ['| 图 | 提示词 | 计划参考图 | 实际附图 | 过程 | 输出 SHA-256（前 16 位） |', '|---|---|---|---|---|---|']
     for r in recs:
@@ -232,7 +240,11 @@ def write_log(P, recs, tool, emit_tool=''):
     log = P / 'qc/IMAGEGEN_LOG.md'
     nl = chr(10)
     prev = log.read_text(encoding='utf-8').rstrip(nl) + nl + nl if log.exists() else '# 生图记录（密钥与令牌不入档）' + nl + nl
-    section = f'## {time.strftime("%Y-%m-%d %H:%M")} 运行（{ver}）' + nl + nl + nl.join(rows) + nl + nl + '内置生图（Codex 内置工具 / Antigravity image-generator 子代理）走 emit-only：生成后须把实际传给图像工具的参考路径写入 imagegen-run.json 对应记录 attached_ref；未填写会被渲染前清单拦截。失败的尝试如实保留；没有用别的办法替代。逐图验收见 design/performance-plan.json。' + nl
+    section = f'## {time.strftime("%Y-%m-%d %H:%M")} 运行（{label}）' + nl + nl
+    if model and (MODEL_INFO or {}).get('action') == 'fixed':
+        section += (f'模型闸门：默认模型原为 {(MODEL_INFO or {}).get("before")}，已按用户授权改回 {model}；'
+                    f'原配置备份 {(MODEL_INFO or {}).get("backup")}。' + nl + nl)
+    section += nl.join(rows) + nl + nl + '内置生图（Codex 内置工具 / Antigravity image-generator 子代理）走 emit-only：生成后须把实际传给图像工具的参考路径写入 imagegen-run.json 对应记录 attached_ref；未填写会被渲染前清单拦截。失败的尝试如实保留；没有用别的办法替代。逐图验收见 design/performance-plan.json。' + nl
     log.write_text(prev + section, encoding='utf-8')
 
 
@@ -259,22 +271,21 @@ def reference_images_for_shot(project, shot, cast, wardrobe_map, style_ref):
     return [P / f"assets/images/concept-{key}-v01.png"] if key else [Path(style_ref)]
 
 
-EXPECTED_MODEL = 'gpt-6-luna'
+MODEL_INFO = None
 
 
-def codex_default_model():
-    """读 config.toml 顶层 model（第一个 [段] 之前）；读不到返回 None。只读取，不修改配置，也不向 codex 传 --model。"""
-    cfg = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
-    try:
-        for line in cfg.read_text(encoding='utf-8-sig').splitlines():
-            if line.lstrip().startswith('['):
-                break
-            m = re.match(r'\s*model\s*=\s*"([^"]+)"', line)
-            if m:
-                return m.group(1)
-    except OSError:
-        pass
-    return None
+def model_gate(project=None, apply=True):
+    """生图前必过：默认模型不是 gpt-6-luna 就按用户授权（2026-12-02）自动改回，再继续生图。
+
+    返回本次运行的模型记录，供 write_log 写进 qc/imagegen-run.json 与 IMAGEGEN_LOG.md。
+    闸门无法满足时抛 ModelGateError，由调用方停止生图——不带未知模型生图。
+    """
+    global MODEL_INFO
+    MODEL_INFO = ensure_default_model(project, apply=apply)
+    msg = model_report(MODEL_INFO)
+    if msg:
+        print(msg, flush=True)
+    return MODEL_INFO
 
 
 def main():
@@ -282,7 +293,7 @@ def main():
     ap.add_argument('--project', default='.'); ap.add_argument('--emit-only', action='store_true'); ap.add_argument('--only', default=''); ap.add_argument('--workers', type=int, default=6)
     ap.add_argument('--emit-tool', default='', help='--emit-only 时登记实际执行的内置生图工具名，如 "Codex 内置生图工具" / "Antigravity image-generator 子代理"；默认记 emit-only')
     ap.add_argument('--image-backend', default='codex', choices=('codex', 'volcano'), help='codex=Codex CLI（默认，需 ChatGPT 账号登录）；volcano=火山方舟 Seedream（需 ARK_API_KEY，见 README）')
-    ap.add_argument('--confirm-model', default='', help='用户已同意用非 gpt-6-luna 的默认模型生图时，填该模型名')
+    ap.add_argument('--no-fix-model', action='store_true', help='只检查 Codex 默认模型，不是 gpt-6-luna 就停止，不自动改回（默认会自动备份 config.toml 并改回 gpt-6-luna）')
     a = ap.parse_args()
     P = Path(a.project).resolve()
     shots = json.loads((P / 'design/shots.json').read_text(encoding='utf-8'))
@@ -301,10 +312,10 @@ def main():
             print('停止：没找到火山方舟密钥。把 ARK_API_KEY 写进视频工作区 .private/ark.env（格式见 template/ark.env.example），教程见 README 开头；不会自动改用其他生图工具。')
             sys.exit(4)
     if tool == 'codex':
-        model = codex_default_model()
-        if model != EXPECTED_MODEL and a.confirm_model != (model or ''):
-            print(f'停止：Codex 默认模型是 {model or "读不到 config.toml 的 model"}，不是 {EXPECTED_MODEL}（非 luna 可能很快耗尽额度）。'
-                  f'请先问用户；用户明确同意后加 --confirm-model {model or "<模型名>"} 再运行。本脚本从不传 --model，也不改 config.toml。')
+        try:
+            model_gate(P, apply=not a.no_fix_model)
+        except ModelGateError as e:
+            print('停止：' + str(e))
             sys.exit(2)
     style_ref = P / shots.get('style_ref', 'assets/images/style-ref-C.png')
     (P / 'qc').mkdir(exist_ok=True)

@@ -12,7 +12,8 @@ PANEL = 1120
 
 class Film:
     def __init__(self, project, clock, lib_json='design/sprite-strokes-v01.json', hand=None,
-                 hand_tip=None, header_first=('', ''), header_other='', tail=1.6, fps=30, grammar='hand_drawn_marker', mode=None):
+                 hand_tip=None,                  header_first=('', ''), header_other='', tail=1.6, fps=30, grammar='hand_drawn_marker', mode=None,
+                 last_hold=1.4, summary_pid=None):
         self.P, self.clock = Path(project), clock
         from .layout import get_layout, project_layout
         self.layout = project_layout(self.P) if mode is None else get_layout(mode)
@@ -21,6 +22,8 @@ class Film:
         self._resolve_hand(hand, hand_tip)
         self.header_first, self.header_other = ['', ''], ''  # 2026-10-28: no persistent title
         self.tail, self.fps, self.grammar = tail, fps, grammar
+        self.last_hold = last_hold
+        self.summary_pid = summary_pid
         self.aspect = {k: v['rect'][2] / v['rect'][3] for k, v in self.lib['sprites'].items()}
 
     # ---- 手与笔（2026-10-26 用户定稿：竖屏/宽屏都随机取池内一张，全片同一张，手臂 45°）----
@@ -135,9 +138,9 @@ class Film:
     def build(self, captions, out='design/spec.json'):
         scenes = []
         for k, (i, pid, st) in enumerate(self.PANELS):
-            en = self.PANELS[k + 1][2] if k + 1 < len(self.PANELS) else self.clock.end + 1.4
+            en = self.PANELS[k + 1][2] if k + 1 < len(self.PANELS) else self.clock.end + self.last_hold
             scenes.append({'index': i, 'id': pid, 'start': round(max(0, st), 3), 'end': round(en, 3)})
-        dur = round((self.clock.end + self.tail) * self.fps) / self.fps
+        dur = round(max((self.clock.end + self.tail), scenes[-1]['end']) * self.fps) / self.fps
         spec = {'grammar': self.grammar, 'duration': dur, 'fps': self.fps, 'width': self.layout['width'], 'height': self.layout['height'],
                 'data': {'layout': self.layout, 'image': self.hand, 'handTip': self.hand_tip, 'handScale': self.hand_scale, 'handRotation': self.hand_rotation, 'sleeve': self.hand_sleeve, 'header': {'first': self.header_first, 'other': self.header_other},
                          'scenes': scenes, 'events': self.EV, 'captions': captions, 'spriteLibrary': self.lib},
@@ -146,7 +149,12 @@ class Film:
         spec['cues'].extend(ring_asset_cues(self.EV, self.P))
         from .lint import lint, panel_rhythm_issues, panel_rhythm_report, panel_exit_issues
         errs, warns = lint(self.EV, layout=self.layout)
-        errs.extend(panel_rhythm_issues(self.EV, scenes))
+        summary_index = None
+        if self.summary_pid:
+            for (si, spid, sst) in self.PANELS:
+                if spid == self.summary_pid:
+                    summary_index = si
+        errs.extend(panel_rhythm_issues(self.EV, scenes, summary_index=summary_index))
         errs.extend(panel_exit_issues(self.EV, scenes))
         if self.layout['mode']=='landscape':
             from .logic import logic_errors
