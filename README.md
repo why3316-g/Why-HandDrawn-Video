@@ -107,3 +107,11 @@ python scripts/smoke_test.py --out <空目录> # 真实渲染一条离线测试�
 ## G端机构宣传片
 
 学校、教育局、企业等官网宣传片用content_type=institutional_promo；默认儒雅逸辰2.0（yichen）、语速0与正式播音指令，封面用正式机构宣传片风格，正文仍手绘。唯一细则见references/INSTITUTIONAL_PROMO.md；本节覆盖其他段落旧默认，仅限机构宣传片。用户明确要求原文直接做视频时不得强制改写；明确要求先看静态图可先出美术预览，不伪造全文锁音、不进入动画渲染。
+
+## 许可
+
+本仓库的代码与文档以 **MIT** 许可发布，全文见 `LICENSE`。可以自由使用、修改、二次分发（含商业用途），保留版权与许可声明即可。
+
+- 上游依赖与第三方素材的许可：`THIRD_PARTY_NOTICES.md`、`upstream/SOURCES.json`（含内嵌字体等逐文件来源）。
+- 配乐不随包提供，也不在 MIT 覆盖范围内；请自行取得可商用授权并按 `assets/audio-library/LICENSES.md` 登记。
+- 你用它做出来的视频归你，本仓库不对成片主张任何权利。
